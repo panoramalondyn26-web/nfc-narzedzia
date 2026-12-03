@@ -228,6 +228,10 @@ public final class NfcUtil {
             }
             if (tnf == NdefRecord.TNF_EXTERNAL_TYPE) {
                 String t = new String(type, StandardCharsets.US_ASCII);
+                if (t.equalsIgnoreCase(Card.DOMAIN + ":" + Card.TYPE)) {
+                    Card c = Card.decode(payload);
+                    return "🪪 Wizytówka" + (c != null ? ": " + c.name + (c.title.isEmpty() ? "" : " – " + c.title) : "") + "\n";
+                }
                 if (t.equals("android.com:pkg")) {
                     return "📱 Uruchom aplikację: " + new String(payload, StandardCharsets.UTF_8) + "\n";
                 }

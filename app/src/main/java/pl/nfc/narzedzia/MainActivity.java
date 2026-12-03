@@ -83,8 +83,8 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     private List<byte[]> pendingCommands;
 
     // Interfejs – wspólne
-    private final Button[] tabs = new Button[4];
-    private final View[] pages = new View[4];
+    private final Button[] tabs = new Button[5];
+    private final View[] pages = new View[5];
     private LinearLayout waitBanner;
     private TextView waitText;
     private TextView nfcOffWarning;
@@ -114,6 +114,16 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     private Spinner advTech;
     private EditText advCommands;
 
+    // Wizytówka
+    private Card myCard;
+    private LinearLayout cardPreview;
+    private final List<EditText> cardEdits = new ArrayList<>();
+    private Spinner cardColor, cardIcon;
+    private CheckBox cardWithVcard, cardInvertLogo;
+    private TextView cardSize, cardResult;
+    private LinearLayout readCardBox;
+    private static final int PICK_LOGO = 42;
+
     // Moje tagi
     private LinearLayout savedBox;
     private TextView savedResult;
@@ -135,7 +145,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         nfc = NfcAdapter.getDefaultAdapter(this);
         store = new Store(this);
         buildUi();
-        showTab(0);
+        showTab(1);
         if (nfc == null) readInfo.setText("❌ Ten telefon nie ma NFC.");
         handleIntent(getIntent());
     }
@@ -168,8 +178,31 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
 
     private void handleIntent(Intent intent) {
         if (intent == null) return;
+        if (NfcAdapter.ACTION_NDEF_DISCOVERED.equals(intent.getAction())) {
+            android.os.Parcelable[] raw = intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES);
+            if (raw != null && raw.length > 0) {
+                NdefMessage m = (NdefMessage) raw[0];
+                lastReadMessage = m;
+                showCardFromMessage(m);
+                readInfo.setText("Odczytano tag (otwarty przez system).");
+                readData.setTextColor(Color.BLACK);
+                readData.setText(NfcUtil.describeMessage(m));
+                lastReadText = NfcUtil.describeMessage(m);
+                showTab(1);
+                return;
+            }
+        }
         Tag tag = intent.getParcelableExtra(NfcAdapter.EXTRA_TAG);
-        if (tag != null) onTagDiscovered(tag);
+        if (tag != null) {
+            new Thread(() -> onTagDiscovered(tag)).start();
+        }
+    }
+
+    private void showCardFromMessage(NdefMessage m) {
+        readCardBox.removeAllViews();
+        Card c = Card.find(m);
+        if (c == null) return;
+        readCardBox.addView(c.render(this, true), fullWidth(0));
     }
 
     // =====================================================================
@@ -283,7 +316,8 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         lastReadText = fInfo + "\n" + data;
         runOnUiThread(() -> {
             lastReadMessage = fMsg;
-            showTab(0);
+            showCardFromMessage(fMsg);
+            showTab(1);
             readInfo.setText(fInfo);
             readData.setTextColor(Color.BLACK);
             readData.setText(fData);
@@ -574,7 +608,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         runOnUiThread(() -> {
             vibrate(false);
             TextView t = action == Action.NONE || target == null ? readData : target;
-            if (action == Action.NONE) showTab(0);
+            if (action == Action.NONE) showTab(1);
             t.setTextColor(RED);
             t.setText("❌ " + message);
             Toast.makeText(this, message.split("\n")[0], Toast.LENGTH_LONG).show();
@@ -618,13 +652,14 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
 
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setBackgroundColor(BLUE);
-        String[] names = {"Czytaj", "Zapisz", "Inne", "Moje tagi"};
-        for (int i = 0; i < 4; i++) {
+        String[] names = {"Wizytówka", "Czytaj", "Zapisz", "Inne", "Moje"};
+        for (int i = 0; i < 5; i++) {
             final int idx = i;
             Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
             b.setText(names[i]);
             b.setAllCaps(false);
-            b.setTextSize(14);
+            b.setTextSize(13);
+            b.setPadding(0, 0, 0, 0);
             b.setOnClickListener(v -> showTab(idx));
             tabBar.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             tabs[i] = b;
@@ -667,22 +702,23 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        pages[0] = buildReadPage();
-        pages[1] = buildWritePage();
-        pages[2] = buildOtherPage();
-        pages[3] = buildSavedPage();
+        pages[0] = buildCardPage();
+        pages[1] = buildReadPage();
+        pages[2] = buildWritePage();
+        pages[3] = buildOtherPage();
+        pages[4] = buildSavedPage();
         for (View p : pages) content.addView(p);
 
         setContentView(root);
     }
 
     private void showTab(int idx) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
             tabs[i].setTextColor(i == idx ? Color.WHITE : 0xAAFFFFFF);
             tabs[i].setTypeface(i == idx ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
-        if (idx == 3) refreshSaved();
+        if (idx == 4) refreshSaved();
     }
 
     private void showWait(String text) {
@@ -828,6 +864,151 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     }
 
     // =====================================================================
+    //  Wizytówka
+    // =====================================================================
+
+    private View buildCardPage() {
+        myCard = Card.load(this);
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+
+        section(p, "PODGLĄD");
+        cardPreview = new LinearLayout(this);
+        cardPreview.setOrientation(LinearLayout.VERTICAL);
+        cardPreview.setPadding(dp(4), dp(8), dp(4), dp(8));
+        p.addView(cardPreview, fullWidth(4));
+
+        section(p, "TWOJE DANE");
+        String[] hints = {"Imię i nazwisko", "Firma / zawód (np. Hydraulik, Kowalski Sp. z o.o.)", "Telefon",
+                "E-mail", "Adres", "Strona www (opcjonalnie)"};
+        int[] types = {T_TEXT | InputType.TYPE_TEXT_VARIATION_PERSON_NAME, T_TEXT, T_PHONE, T_MAIL, T_TEXT, T_URI};
+        String[] vals = {myCard.name, myCard.title, myCard.phone, myCard.email, myCard.address, myCard.www};
+        cardEdits.clear();
+        for (int i = 0; i < 6; i++) {
+            EditText e = edit(hints[i], types[i]);
+            e.setText(vals[i]);
+            e.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void afterTextChanged(android.text.Editable s) { updateCard(); }
+            });
+            p.addView(e, fullWidth(2));
+            cardEdits.add(e);
+        }
+
+        section(p, "WYGLĄD");
+        label(p, "Kolor wizytówki");
+        cardColor = new Spinner(this);
+        cardColor.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Card.COLOR_NAMES));
+        cardColor.setSelection(myCard.color);
+        p.addView(cardColor, fullWidth(2));
+
+        label(p, "Logo: ikona albo własny obrazek");
+        String[] iconItems = new String[Card.ICONS.length + 1];
+        for (int i = 0; i < Card.ICONS.length; i++) iconItems[i] = Card.ICONS[i] + "  ikona " + (i + 1);
+        iconItems[Card.ICONS.length] = "🖼️  Własne logo (z galerii)";
+        cardIcon = new Spinner(this);
+        cardIcon.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, iconItems));
+        cardIcon.setSelection(myCard.icon == Card.CUSTOM_LOGO ? Card.ICONS.length : myCard.icon);
+        p.addView(cardIcon, fullWidth(2));
+
+        AdapterView.OnItemSelectedListener upd = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) { updateCard(); }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        };
+        cardColor.setOnItemSelectedListener(upd);
+        cardIcon.setOnItemSelectedListener(upd);
+
+        smallButton(p, "🖼️ Wybierz logo z galerii", v -> {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.setType("image/*");
+            try { startActivityForResult(Intent.createChooser(i, "Wybierz logo"), PICK_LOGO); }
+            catch (Exception e) { Toast.makeText(this, "Brak galerii.", Toast.LENGTH_SHORT).show(); }
+        });
+        cardInvertLogo = new CheckBox(this);
+        cardInvertLogo.setText("Odwróć kolory logo (gdy logo jest jasne na ciemnym tle)");
+        p.addView(cardInvertLogo, fullWidth(2));
+        label(p, "Własne logo zapisuje się na tagu jako mały, jednokolorowy obrazek 48×48 (ok. 290 B), "
+                + "żeby zmieściło się bez internetu. Najlepiej wygląda proste logo lub sylwetka.");
+
+        section(p, "ZAPIS NA TAG");
+        cardWithVcard = new CheckBox(this);
+        cardWithVcard.setText("Dołącz kontakt dla telefonów bez tej aplikacji (zalecane)");
+        cardWithVcard.setChecked(true);
+        cardWithVcard.setOnCheckedChangeListener((b, c) -> updateCard());
+        p.addView(cardWithVcard, fullWidth(2));
+        cardSize = label(p, "");
+        bigButton(p, "🪪 Zapisz wizytówkę na tag", GREEN, v -> {
+            updateCard();
+            if (myCard.name.isEmpty()) { Toast.makeText(this, "Wpisz przynajmniej imię i nazwisko.", Toast.LENGTH_SHORT).show(); return; }
+            pendingMessage = myCard.message(cardWithVcard.isChecked());
+            pendingLock = false;
+            pendingPwd = "";
+            arm(Action.WRITE, "Zbliż tag, żeby zapisać wizytówkę (" + pendingMessage.toByteArray().length + " B)…", cardResult);
+        });
+        smallButton(p, "💾 Zapisz w „Moich tagach”", v -> {
+            updateCard();
+            store.add("Wizytówka: " + (myCard.name.isEmpty() ? "bez nazwy" : myCard.name), myCard.message(cardWithVcard.isChecked()));
+            Toast.makeText(this, "Zapisano w „Moich tagach”", Toast.LENGTH_SHORT).show();
+        });
+        cardResult = result(p);
+        updateCard();
+        return p;
+    }
+
+    private void updateCard() {
+        if (cardPreview == null || cardEdits.size() < 6 || cardColor == null || cardIcon == null) return;
+        myCard.name = cardEdits.get(0).getText().toString().trim();
+        myCard.title = cardEdits.get(1).getText().toString().trim();
+        myCard.phone = cardEdits.get(2).getText().toString().trim();
+        myCard.email = cardEdits.get(3).getText().toString().trim();
+        myCard.address = cardEdits.get(4).getText().toString().trim();
+        myCard.www = cardEdits.get(5).getText().toString().trim();
+        myCard.color = cardColor.getSelectedItemPosition();
+        int ic = cardIcon.getSelectedItemPosition();
+        if (ic >= Card.ICONS.length) {
+            myCard.icon = myCard.logo == null ? 0 : Card.CUSTOM_LOGO;
+        } else {
+            myCard.icon = ic;
+        }
+        myCard.save(this);
+        cardPreview.removeAllViews();
+        cardPreview.addView(myCard.render(this, false));
+        if (cardSize != null && cardWithVcard != null) {
+            int size = myCard.message(cardWithVcard.isChecked()).toByteArray().length + 4;
+            String fits;
+            if (size <= 137) fits = "zmieści się na każdym tagu NTAG213/215/216";
+            else if (size <= 496) fits = "potrzebny tag NTAG215 lub NTAG216";
+            else if (size <= 868) fits = "potrzebny tag NTAG216";
+            else fits = "⚠️ za dużo nawet na NTAG216 – skróć dane albo wyłącz kontakt/logo";
+            String note = (ic >= Card.ICONS.length && myCard.logo == null) ? "\n🖼️ Wybierz obrazek przyciskiem „Wybierz logo z galerii”." : "";
+            cardSize.setText("📏 Rozmiar: ok. " + size + " B – " + fits + "." + note);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_LOGO || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = 4;
+            android.graphics.Bitmap bmp;
+            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+                bmp = android.graphics.BitmapFactory.decodeStream(in, null, o);
+            }
+            if (bmp == null) throw new Exception("nie można odczytać obrazka");
+            myCard.logo = Card.makeLogo(bmp, cardInvertLogo.isChecked());
+            myCard.icon = Card.CUSTOM_LOGO;
+            cardIcon.setSelection(Card.ICONS.length);
+            updateCard();
+            Toast.makeText(this, "Logo dodane", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Nie udało się wczytać logo: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // =====================================================================
     //  Czytaj
     // =====================================================================
 
@@ -835,6 +1016,9 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         label(p, "Zbliż tag NFC do tyłu telefonu – szczegóły pojawią się automatycznie.");
+        readCardBox = new LinearLayout(this);
+        readCardBox.setOrientation(LinearLayout.VERTICAL);
+        p.addView(readCardBox, fullWidth(8));
         section(p, "SZCZEGÓŁY TAGU");
         readInfo = card(p, "Czekam na tag…");
         section(p, "ZAWARTOŚĆ");
@@ -1107,7 +1291,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         records.clear();
         for (NdefRecord r : m.getRecords()) if (r.getTnf() != NdefRecord.TNF_EMPTY) records.add(r);
         refreshRecords();
-        showTab(1);
+        showTab(2);
         Toast.makeText(this, "Wczytano " + records.size() + " rekord(y) – możesz je edytować i zapisać.", Toast.LENGTH_SHORT).show();
     }
 
