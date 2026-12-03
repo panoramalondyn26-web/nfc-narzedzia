@@ -128,7 +128,7 @@ public final class NfcUtil {
         return sb.toString();
     }
 
-    private static String ndefType(String t) {
+    public static String ndefType(String t) {
         if (t == null) return "?";
         switch (t) {
             case Ndef.NFC_FORUM_TYPE_1: return "NFC Forum Type 1";
@@ -228,6 +228,12 @@ public final class NfcUtil {
             }
             if (tnf == NdefRecord.TNF_EXTERNAL_TYPE) {
                 String t = new String(type, StandardCharsets.US_ASCII);
+                if (t.equalsIgnoreCase(Card.DOMAIN + ":" + Tasks.TYPE)) {
+                    java.util.List<Tasks.Task> ts = Tasks.decode(payload);
+                    StringBuilder tb = new StringBuilder("⚡ Zadania (" + ts.size() + "):\n");
+                    for (Tasks.Task tk : ts) tb.append("• ").append(tk.label()).append('\n');
+                    return tb.toString();
+                }
                 if (t.equalsIgnoreCase(Card.DOMAIN + ":" + Card.TYPE)) {
                     Card c = Card.decode(payload);
                     return "🪪 Wizytówka" + (c != null ? ": " + c.name + (c.title.isEmpty() ? "" : " – " + c.title) : "") + "\n";

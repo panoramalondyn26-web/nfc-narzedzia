@@ -71,6 +71,75 @@ public final class Store {
         saveAll(l);
     }
 
+    // ---------------- Eksport / import ----------------
+
+    /** Wszystkie profile jako JSON (do pliku). */
+    public String exportJson() {
+        return prefs.getString(KEY, "[]");
+    }
+
+    /** Dodaje profile z JSON-a. Zwraca liczbę zaimportowanych. */
+    public int importJson(String json) throws Exception {
+        JSONArray arr = new JSONArray(json);
+        List<Saved> l = all();
+        int n = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.getJSONObject(i);
+            byte[] d = Base64.decode(o.getString("d"), Base64.NO_WRAP);
+            new NdefMessage(d); // sprawdzenie poprawności
+            l.add(new Saved(o.getString("n"), d, o.optLong("t", System.currentTimeMillis())));
+            n++;
+        }
+        saveAll(l);
+        return n;
+    }
+
+    // ---------------- Historia odczytów ----------------
+
+    public static final class Hist {
+        public final long time;
+        public final String uid, chip, summary;
+        public final byte[] ndef; // może być null
+
+        Hist(long time, String uid, String chip, String summary, byte[] ndef) {
+            this.time = time; this.uid = uid; this.chip = chip; this.summary = summary; this.ndef = ndef;
+        }
+    }
+
+    public List<Hist> history() {
+        List<Hist> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("historia", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                String d = o.optString("d", "");
+                out.add(new Hist(o.optLong("t"), o.optString("u"), o.optString("c"), o.optString("s"),
+                        d.isEmpty() ? null : Base64.decode(d, Base64.NO_WRAP)));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public void addHistory(String uid, String chip, String summary, NdefMessage msg) {
+        JSONArray arr = new JSONArray();
+        try {
+            JSONObject o = new JSONObject();
+            o.put("t", System.currentTimeMillis());
+            o.put("u", uid);
+            o.put("c", chip);
+            o.put("s", summary);
+            o.put("d", msg == null ? "" : Base64.encodeToString(msg.toByteArray(), Base64.NO_WRAP));
+            arr.put(o);
+            JSONArray old = new JSONArray(prefs.getString("historia", "[]"));
+            for (int i = 0; i < old.length() && i < 99; i++) arr.put(old.get(i));
+        } catch (Exception ignored) {}
+        prefs.edit().putString("historia", arr.toString()).apply();
+    }
+
+    public void clearHistory() {
+        prefs.edit().remove("historia").apply();
+    }
+
     public void rename(int index, String name) {
         List<Saved> l = all();
         if (index < 0 || index >= l.size()) return;
