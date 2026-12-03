@@ -1,0 +1,40 @@
+name: Zbuduj APK
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Buduj APK
+        run: gradle --no-daemon assembleRelease
+
+      - name: Przygotuj plik
+        run: cp app/build/outputs/apk/release/app-release.apk NFC-Narzedzia.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NFC-Narzedzia-APK
+          path: NFC-Narzedzia.apk
+
+      - name: Opublikuj wydanie
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest NFC-Narzedzia.apk --title "NFC Narzędzia (najnowsza)" --notes "Automatyczne budowanie z ${GITHUB_SHA::7}"
